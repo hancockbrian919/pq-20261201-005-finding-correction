@@ -82,6 +82,10 @@ def authorize_exclusion(desk, actor, case, review, at, evidence):
             "evidence", "排除需要独立且仍有效的来源不合格证据")
     require(not any(item["kind"] == "source-confirmed" for item in snapshot),
             "evidence", "仍有未收口的相反来源证据")
+    # 已被来源提交范围更正、尚未重核收口的否定证据，不得再用于新的排除。
+    require(not desk.scalar(
+        "SELECT 1 FROM source_corrections WHERE evidence=? AND state='open'", accepted[0]["id"]),
+        "evidence", "该来源证据正处于范围更正重核期，不能据此发出新的排除")
 
 
 def list_evidence(desk, actor, _at, body):

@@ -126,10 +126,48 @@ CREATE TABLE acknowledgments (
     notice TEXT NOT NULL REFERENCES notices(id), recipient TEXT NOT NULL REFERENCES members(id),
     at INTEGER NOT NULL, PRIMARY KEY(notice,recipient)
 );
+CREATE TABLE source_corrections (
+    id TEXT PRIMARY KEY, evidence TEXT NOT NULL REFERENCES case_evidence(id),
+    author TEXT NOT NULL REFERENCES members(id), recorded INTEGER NOT NULL,
+    observed INTEGER NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL,
+    body TEXT NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL,
+    closed INTEGER, close_note TEXT
+);
+CREATE INDEX corrections_by_evidence ON source_corrections(evidence,recorded,id);
+CREATE TABLE review_cases (
+    id TEXT PRIMARY KEY, shop TEXT NOT NULL REFERENCES shops(id), correction TEXT NOT NULL REFERENCES source_corrections(id),
+    case_id TEXT NOT NULL REFERENCES cases(id), review TEXT NOT NULL REFERENCES reviews(id),
+    opened_by TEXT NOT NULL REFERENCES members(id), opened INTEGER NOT NULL,
+    purpose TEXT NOT NULL, status TEXT NOT NULL, decided_by TEXT REFERENCES members(id),
+    decided INTEGER, action TEXT, basis TEXT, source_digest TEXT, digest TEXT,
+    UNIQUE(case_id,review)
+);
+CREATE INDEX review_cases_by_correction ON review_cases(correction,id);
 CREATE TABLE journal (
     seq INTEGER PRIMARY KEY, prior TEXT NOT NULL, record TEXT NOT NULL, digest TEXT NOT NULL
 );
-PRAGMA user_version=1;
+PRAGMA user_version=2;
+"""
+
+MIGRATION_2 = """
+CREATE TABLE source_corrections (
+    id TEXT PRIMARY KEY, evidence TEXT NOT NULL REFERENCES case_evidence(id),
+    author TEXT NOT NULL REFERENCES members(id), recorded INTEGER NOT NULL,
+    observed INTEGER NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL,
+    body TEXT NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL,
+    closed INTEGER, close_note TEXT
+);
+CREATE INDEX corrections_by_evidence ON source_corrections(evidence,recorded,id);
+CREATE TABLE review_cases (
+    id TEXT PRIMARY KEY, shop TEXT NOT NULL REFERENCES shops(id), correction TEXT NOT NULL REFERENCES source_corrections(id),
+    case_id TEXT NOT NULL REFERENCES cases(id), review TEXT NOT NULL REFERENCES reviews(id),
+    opened_by TEXT NOT NULL REFERENCES members(id), opened INTEGER NOT NULL,
+    purpose TEXT NOT NULL, status TEXT NOT NULL, decided_by TEXT REFERENCES members(id),
+    decided INTEGER, action TEXT, basis TEXT, source_digest TEXT, digest TEXT,
+    UNIQUE(case_id,review)
+);
+CREATE INDEX review_cases_by_correction ON review_cases(correction,id);
+PRAGMA user_version=2;
 """
 
 
@@ -176,7 +214,16 @@ class Desk:
         try:
             self.db.execute("PRAGMA foreign_keys=ON")
             self.db.execute("PRAGMA journal_mode=WAL")
-            require(self.scalar("PRAGMA user_version") == 1, "storage", "审查库版本不受支持")
+            version = self.scalar("PRAGMA user_version")
+            require(version in (1, 2), "storage", "审查库版本不受支持")
+            if version == 1:
+                self.db.execute("BEGIN IMMEDIATE")
+                try:
+                    self.db.executescript(MIGRATION_2)
+                    self.db.commit()
+                except BaseException:
+                    self.db.rollback()
+                    raise
         except BaseException:
             self.db.close()
             raise

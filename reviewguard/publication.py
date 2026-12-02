@@ -1,7 +1,7 @@
 """从权重变化生成有版本和可离线核对的评分发布件。"""
 import json
 
-from . import effects
+from . import corrections, effects
 from .contract import array, encode, fields, fingerprint, key, number, require, score, sha
 
 
@@ -26,9 +26,11 @@ def current(desk, actor, _at, body):
     cursor = last_event(desk, shop)
     anchor = head(desk, shop)
     data = effects.projection(desk, shop, cursor)
+    holds = corrections.open_holds(desk, shop)
     return {"shop": shop, "cursor": cursor, **data,
             "published": anchor["digest"] if anchor else None,
-            "unpublished_changes": cursor > (anchor["cursor"] if anchor else 0)}
+            "unpublished_changes": cursor > (anchor["cursor"] if anchor else 0),
+            "correction_holds": holds, "paused": bool(holds)}
 
 
 def issue(desk, actor, at, body):
@@ -40,6 +42,8 @@ def issue(desk, actor, at, body):
     cursor = number(body["cursor"], "评分游标", 1)
     prior = sha(body["previous"], "前次发布摘要") if body["previous"] is not None else None
     _bound(desk, shop["id"], cursor)
+    require(not corrections.open_holds(desk, shop["id"]),
+            "state", "存在尚未重核收口的来源更正，暂停发布新评分")
     previous = desk.row("SELECT * FROM releases WHERE id=?", id_value)
     if previous:
         require((previous["shop"], previous["cursor"], previous["prior"]) == (shop["id"], cursor, prior),

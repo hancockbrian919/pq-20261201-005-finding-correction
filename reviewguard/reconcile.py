@@ -92,6 +92,52 @@ def _appeals(desk, review):
     return issues
 
 
+def _reopened_on_correction(desk, review):
+    return desk.scalar("""
+        SELECT 1 FROM review_cases WHERE review=? AND status='ruled' AND action='reopen'
+    """, review["id"])
+
+
+def _review_cases(desk, review):
+    records = desk.rows("SELECT * FROM review_cases WHERE review=? ORDER BY opened,id", review["id"])
+    issues = []
+    for row in records:
+        correction = desk.row("SELECT * FROM source_corrections WHERE id=?", row["correction"])
+        ruling = desk.row("SELECT * FROM case_rulings WHERE case_id=?", row["case_id"])
+        if not correction or not ruling:
+            issues.append({"kind": "review-correction-binding", "id": row["id"]})
+            continue
+        verdict = json.loads(ruling["body"])
+        decision = verdict.get(review["id"], {})
+        base_ok = (
+            row["shop"] == review["shop"] and decision.get("action") == "exclude"
+            and decision.get("source") and row["opened"] >= correction["recorded"]
+            and row["opened"] >= ruling["decided"] and row["status"] in ("open", "pending", "ruled")
+        )
+        if not base_ok:
+            issues.append({"kind": "review-case-binding", "id": row["id"]})
+            continue
+        if row["status"] != "ruled":
+            continue
+        decided_ok = (row["decided"] is not None and row["decided_by"] is not None
+                      and row["action"] in ("uphold", "reopen") and row["decided"] >= row["opened"])
+        if not decided_ok:
+            issues.append({"kind": "review-case-ruling", "id": row["id"]})
+            continue
+        if row["action"] == "uphold":
+            proof = desk.row("""
+                SELECT * FROM case_evidence WHERE digest=? AND case_id=? AND review=?
+            """, row["source_digest"], row["case_id"], review["id"])
+            if (not proof or proof["kind"] not in {"source-disavowed", "service-mismatch"}
+                    or proof["withdrawn"] is not None or proof["digest"] == decision.get("source")
+                    or desk.scalar("SELECT 1 FROM source_corrections WHERE evidence=? AND state='open'",
+                                   proof["id"])):
+                issues.append({"kind": "review-case-source", "id": row["id"]})
+        elif row["source_digest"] is not None:
+            issues.append({"kind": "review-case-source", "id": row["id"]})
+    return issues
+
+
 def _effect(desk, row):
     applied = desk.row("SELECT * FROM effects WHERE review=?", row["id"])
     expected_exclusion = desk.scalar("""
@@ -99,7 +145,7 @@ def _effect(desk, row):
         LEFT JOIN appeals a ON a.case_id=c.id AND a.review=r.review
         WHERE r.review=? AND c.status='ruled' AND r.disposition='exclude'
         AND COALESCE(a.decision,'')<>'reinstate'
-    """, row["id"])
+    """, row["id"]) and not _reopened_on_correction(desk, row)
     if not applied:
         return [{"kind": "effect-missing", "review": row["id"]}]
     if bool(expected_exclusion) != (applied["reason"] == "case-excluded"):
@@ -129,7 +175,7 @@ def inspect(desk, actor, _at, body):
         fields_to_check = ("id", "shop", "delivery", "customer", "service", "stars", "comment", "observed")
         if fingerprint({k: row[k] for k in fields_to_check}) != row["fingerprint"]:
             problems.append({"kind": "review-digest", "review": row["id"]})
-        for check in (_assessment, _delivery, _decisions, _appeals, _effect):
+        for check in (_assessment, _delivery, _decisions, _appeals, _review_cases, _effect):
             try:
                 problems.extend(check(desk, row))
             except (KeyError, ValueError, TypeError) as error:
@@ -151,7 +197,7 @@ def explain(desk, actor, at, body):
         "review": review["id"], "shop": review["shop"], "digest": review["fingerprint"],
         "checked": at, "diagnostics": {
             "assessments": assessments, "purchase": delivery, "decisions": decisions,
-            "appeals": appeals, "effects": effect,
+            "appeals": appeals, "review_cases": _review_cases(desk, review), "effects": effect,
         },
     }
     return {**identifiers, "valid": not any(identifiers["diagnostics"].values())}

@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import appeals, assess, audit, cases, evidence, feeds, intake, notices, packet, publication, reconcile, regression, report, reweight, rules
+from . import appeals, assess, audit, cases, corrections, evidence, feeds, intake, notices, packet, publication, reconcile, regression, report, reweight, rules
 from .contract import Rejected, encode, number, read, require
 from .ledger import Desk, ROLES, add_member, add_shop, disable_member
 
@@ -35,6 +35,9 @@ MUTATIONS = {
     "dismiss-case": ({"investigator"}, cases.dismiss),
     "submit-evidence": ({"intake"}, evidence.submit),
     "withdraw-evidence": ({"intake"}, evidence.withdraw),
+    "correct-evidence": ({"intake"}, corrections.submit),
+    "open-review-case": ({"investigator"}, corrections.open_review),
+    "rule-review-case": ({"adjudicator"}, corrections.rule_review),
     "rule-case": ({"adjudicator"}, cases.rule_case),
     "submit-appeal": ({"seller", "intake"}, appeals.submit),
     "decide-appeal": ({"adjudicator"}, appeals.decide),
@@ -65,6 +68,10 @@ READS = {
     "assessment-history": (PRIVATE, assess.history),
     "case": (ALL, cases.show),
     "cases": (ALL, cases.queue),
+    "correction": (PRIVATE, corrections.show_correction),
+    "corrections": (PRIVATE, corrections.page),
+    "review-case": (PRIVATE, corrections.show_review),
+    "review-cases": (PRIVATE, corrections.review_queue),
     "evidence": (PRIVATE, evidence.list_evidence),
     "appeal": (ALL, appeals.show),
     "appeals": (ALL, appeals.page),

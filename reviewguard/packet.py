@@ -37,11 +37,15 @@ def _findings(desk, case, ruling):
         }
         appeal = desk.row("SELECT id,state,decision,opened,decided FROM appeals WHERE case_id=? AND review=?",
                           case["id"], target)
+        reopened = desk.row("""
+            SELECT id,status,action,opened,decided FROM review_cases
+            WHERE case_id=? AND review=? AND status='ruled' AND action='reopen'
+        """, case["id"], target)
         effect = desk.find("SELECT weight,reason,version FROM effects WHERE review=?", (target,), "当前影响")
         results.append({
             "review": target, "review_digest": original["fingerprint"], "stars": original["stars"],
             "assessment": assessments, "source": source, "action": proof["action"],
-            "basis": proof["basis"], "appeal": appeal, "effect": effect,
+            "basis": proof["basis"], "appeal": appeal, "reopened": reopened, "effect": effect,
         })
     return results
 
@@ -115,7 +119,8 @@ def _validate_appeal(appeal, case):
 
 
 def _validate_finding(item, case):
-    fields(item, ("review", "review_digest", "stars", "assessment", "source", "action", "basis", "appeal", "effect"))
+    fields(item, ("review", "review_digest", "stars", "assessment", "source", "action",
+                  "basis", "appeal", "reopened", "effect"))
     review = key(item["review"], "评价")
     sha(item["review_digest"], "评价摘要")
     number(item["stars"], "星级", 1, 5)
@@ -150,7 +155,16 @@ def _validate_finding(item, case):
     appeal = item["appeal"]
     if appeal is not None:
         _validate_appeal(appeal, case)
-    excluded = action == "exclude" and not (appeal and appeal["decision"] == "reinstate")
+    reopened = item["reopened"]
+    if reopened is not None:
+        fields(reopened, ("id", "status", "action", "opened", "decided"))
+        key(reopened["id"], "重核案件")
+        number(reopened["opened"], "重核立案时刻", case["closed"])
+        require(reopened["status"] == "ruled" and reopened["action"] == "reopen"
+                and reopened["decided"] is not None and reopened["decided"] >= reopened["opened"],
+                "integrity", "来源更正重核记录不完整")
+    superseded = (appeal is not None and appeal["decision"] == "reinstate") or reopened is not None
+    excluded = action == "exclude" and not superseded
     require(excluded == (reason == "case-excluded") and (not excluded or weight == 0),
             "integrity", "当前计分与最后有效裁决不一致")
     return review, item["stars"]
